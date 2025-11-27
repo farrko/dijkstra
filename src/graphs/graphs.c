@@ -7,6 +7,7 @@
 #include "linkedlist/linkedlist.h"
 #include "linkedlist/nodes.h"
 #include "priority_queue/priority_queue.h"
+#include "hashmap/hashmap.h"
 
 struct graph_t {
   llist_t *nodes;
@@ -24,9 +25,10 @@ struct connections_t {
 };
 
 struct dijkstra_directions_t {
+  gnode_t *node;
   gnode_t *from;
-  gnode_t *to;
   double cost;
+  bool visited;
 };
 
 gnode_t *gnode_init(void *data, void (*destructor)(void *)) {
@@ -126,27 +128,14 @@ int conn_get_weight(connections_t *conn) {
   return conn->weight;
 }
 
-static dijkstra_directions_t *find_direction_in_ll(llist_t *paths, gnode_t *to) {
-  node_t *current = llist_get_head(paths);
-  size_t length = llist_get_length(paths);
-
-  for (size_t i = 0; i < length; i++) {
-    dijkstra_directions_t *di = (dijkstra_directions_t *) node_get_value(current);
-    if (di->to == to) return di;
-
-    current = node_get_rpt(current);
-  }
-
-  return NULL;
-}
-
 llist_t *graph_dijkstra(graph_t *graph, gnode_t *start, gnode_t *end) {
   priqueue_t *pq = pq_init();
-  llist_t *shortest_paths = llist_init();
   llist_t *final_shortest_distance = llist_init();
 
   node_t *graph_current = llist_get_head(graph->nodes);
   size_t graph_nodes_count = llist_get_length(graph->nodes);
+
+  hashmap_t *di_hashmap = hm_init(graph_nodes_count);
 
   for (size_t i = 0; i < graph_nodes_count; i++) {
     dijkstra_directions_t *di = malloc(sizeof(dijkstra_directions_t));
@@ -155,13 +144,14 @@ llist_t *graph_dijkstra(graph_t *graph, gnode_t *start, gnode_t *end) {
       exit(1);
     }
 
-    gnode_t *to = (gnode_t *) node_get_value(graph_current);
+    gnode_t *node = node_get_value(graph_current);
 
+    di->node = node;
     di->from = start;
-    di->to = to;
-    di->cost = (start == to) ? 0 : INFINITY;
+    di->cost = (start == node) ? 0 : INFINITY;
+    di->visited = false;
 
-    llist_insertat_end(shortest_paths, node_init(di, free));
+    hm_set(di_hashmap, *((int *) node->data), di, free);
 
     graph_current = node_get_rpt(graph_current);
   }
@@ -178,41 +168,50 @@ llist_t *graph_dijkstra(graph_t *graph, gnode_t *start, gnode_t *end) {
       exit(1);
     }
 
+    di->node = conn->dst;
     di->from = start;
-    di->to = conn->dst;
     di->cost = conn->weight;
+    di->visited = false;
 
     pq_enqueue(pq, node_init(di, free), conn->weight);
     start_conn_current = node_get_rpt(start_conn_current);
   }
 
   while(true) {
-    node_t *current = pq_dequeue(pq);
-    if (current == NULL) break;
+    node_t *node_from_pq = pq_dequeue(pq);
+    if (node_from_pq == NULL) break;
 
-    dijkstra_directions_t *current_data = node_get_value(current);
-    free(current);
+    dijkstra_directions_t *from_pq = node_get_value(node_from_pq);
+    free(node_from_pq);
 
     printf("FROM PRIORITY QUEUE:\n");
-    printf("- From: %d\n", *((int *) current_data->from->data));
-    printf("- To: %d\n", *((int *) current_data->to->data));
-    printf("- Cost: %f\n", current_data->cost);
+    printf("- Node: %d\n", *((int *) from_pq->node->data));
+    printf("- From: %d\n", *((int *) from_pq->from->data));
+    printf("- Cost: %f\n", from_pq->cost);
 
-    dijkstra_directions_t *in_shortest_ll = find_direction_in_ll(shortest_paths, current_data->to);
+    dijkstra_directions_t *from_hm = hm_get(di_hashmap, *((int *) from_pq->node->data));
 
-    if (current_data->cost < in_shortest_ll->cost) {
-      in_shortest_ll->from = current_data->from;
-      in_shortest_ll->cost = current_data->cost;
-    } else continue;
+    if (from_hm == NULL) printf("from_hm é nulo\n");
 
-    if (current_data->to == end) {
-      free(current_data);
+    if (from_hm->visited) {
+      free(from_pq);
+      continue;
+    }
+
+    from_hm->from = from_pq->from;
+    from_hm->cost = from_pq->cost;
+    from_hm->visited = true;
+
+    if (from_pq->node == end) {
+      free(from_pq);
       break;
     }
 
-    gnode_t *gnode = current_data->to;
+    gnode_t *gnode = from_pq->node;
     node_t *conn_node = llist_get_head(gnode->connections);
-    for (size_t i = 0; i < llist_get_length(gnode->connections); i++) {
+    size_t conn_len = llist_get_length(gnode->connections);
+
+    for (size_t i = 0; i < conn_len; i++) {
       connections_t *conn = node_get_value(conn_node);
 
       dijkstra_directions_t *di = malloc(sizeof(dijkstra_directions_t));
@@ -221,23 +220,25 @@ llist_t *graph_dijkstra(graph_t *graph, gnode_t *start, gnode_t *end) {
         exit(1);
       }
 
-      di->from = current_data->to;
-      di->to = conn->dst;
-      di->cost = current_data->cost + conn->weight;
+      di->node = conn->dst;
+      di->from = from_pq->node;
+      di->cost = from_pq->cost + conn->weight;
+      di->visited = false;
 
       printf("INTO PRIORITY QUEUE:\n");
+      printf("- Node: %d\n", *((int *) di->node->data));
       printf("- From: %d\n", *((int *) di->from->data));
-      printf("- To: %d\n", *((int *) di->to->data));
       printf("- Cost: %f\n", di->cost);
 
       pq_enqueue(pq, node_init(di, free), di->cost);
       conn_node = node_get_rpt(conn_node);
     }
 
-    free(current_data);
+    free(from_pq);
   }
 
-  dijkstra_directions_t *final_connection = find_direction_in_ll(shortest_paths, end);
+  dijkstra_directions_t *final_connection = hm_get(di_hashmap, *((int *) end->data));
+
   while(true) {
     dijkstra_directions_t *di = malloc(sizeof(dijkstra_directions_t));
     if (di == NULL) {
@@ -245,29 +246,36 @@ llist_t *graph_dijkstra(graph_t *graph, gnode_t *start, gnode_t *end) {
       exit(1);
     }
 
+    di->node = final_connection->node;
     di->from = final_connection->from;
-    di->to = final_connection->to;
     di->cost = final_connection->cost;
+    di->visited = di->visited;
 
     llist_insertat_start(final_shortest_distance, node_init(di, free));
 
     if (final_connection->from == start) break;
 
-    final_connection = find_direction_in_ll(shortest_paths, final_connection->from);
+    final_connection = hm_get(di_hashmap, *((int *) final_connection->from->data));
   }
 
-  llist_destroy(shortest_paths);
+  hm_destroy(di_hashmap);
   pq_destroy(pq);
 
   return final_shortest_distance;
 }
 
+gnode_t *dijd_get_node(dijkstra_directions_t *dijd) {
+  return dijd->node;
+}
+
 gnode_t *dijd_get_from(dijkstra_directions_t *dijd) {
   return dijd->from;
 }
-gnode_t *dijd_get_to(dijkstra_directions_t *dijd) {
-  return dijd->to;
-}
+
 double dijd_get_cost(dijkstra_directions_t *dijd) {
   return dijd->cost;
+}
+
+bool dijd_get_visited(dijkstra_directions_t *dijd) {
+  return dijd->visited;
 }

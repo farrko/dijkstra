@@ -4,14 +4,18 @@
 
 #include "graphs/graphs.h"
 #include "linkedlist/linkedlist.h"
+#include "linkedlist/nodes.h"
+#include "hashmap/hashmap.h"
+#include <inttypes.h>
 
 int main() {
   srand(time(NULL));
 
+  const int N = 16384 * 4;
+
   graph_t *graph = graph_init();
   llist_t *nodes_list = graph_get_nodes(graph);
-
-  const int N = 2048;
+  hashmap_t *nodes_hm = hm_init(N);
 
   clock_t insertion_clock;
   insertion_clock = clock();
@@ -22,31 +26,41 @@ int main() {
 
     gnode_t *n = gnode_init(data, free);
     graph_add_node(graph, n);
+    hm_set(nodes_hm, i, n, NULL);
   }
 
-  for (int i = 0; i < N; i++) {
-    gnode_t *src = node_get_value(llist_getat_index(nodes_list, i));
-    gnode_t *dst = node_get_value(llist_getat_index(nodes_list, (i + 1) % N));
+  printf("post node creation\n");
+
+  for (size_t i = 1; i <= N; i++) {
+    printf("circular connection - node %zu\n", i);
+    gnode_t *src = hm_get(nodes_hm, i);
+    gnode_t *dst = hm_get(nodes_hm, (i % N) + 1);
 
     double cost = (rand() % 256) + 1;
+
     graph_add_edge(graph, src, dst, cost);
   }
 
-  for (int i = 0; i < N; i++) {
-    gnode_t *src = node_get_value(llist_getat_index(nodes_list, i));
+  printf("post ring connection creation\n");
 
-    for (int c = 0; c < 8; c++) {
-      int target;
+  for (size_t i = 1; i <= N; i++) {
+    printf("random connection - node %zu\n", i);
+    gnode_t *src = hm_get(nodes_hm, i);
+
+    for (size_t j = 0; j < 1; j++) {
+      uint64_t target;
       do {
-        target = rand() % N;
+        target = rand() % N + 1;
       } while (target == i);
 
-      gnode_t *dst = node_get_value(llist_getat_index(nodes_list, target));
+      gnode_t *dst = hm_get(nodes_hm, target);
 
       double cost = (rand() % 256) + 1;
       graph_add_edge(graph, src, dst, cost);
     }
   }
+
+  printf("post random connection creation.\n");
   
   insertion_clock = clock() - insertion_clock;
 
@@ -65,7 +79,7 @@ int main() {
   printf("- %d -> ", *((int *) gnode_get_data(dijd_get_from((dijkstra_directions_t *) node_get_value(current)))));
   for (size_t i = 0; i < sp_length; i++) {
     dijkstra_directions_t *conn = node_get_value(current);
-    int graph_id = *((int *) gnode_get_data(dijd_get_to(conn)));
+    int graph_id = *((int *) gnode_get_data(dijd_get_node(conn)));
 
     if (i != sp_length - 1) {
       printf("%d -> ", graph_id);
@@ -81,4 +95,5 @@ int main() {
 
   llist_destroy(shortest_path);
   graph_destroy(graph);
+  hm_destroy(nodes_hm);
 }
